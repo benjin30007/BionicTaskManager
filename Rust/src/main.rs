@@ -1229,7 +1229,7 @@ impl eframe::App for BionicApp {
                     GREEN,
                 );
 
-                ui.add_space(10.0);
+                ui.add_space(14.0);
 
                 self.card(
                     ui,
@@ -1240,7 +1240,7 @@ impl eframe::App for BionicApp {
                     PURPLE,
                 );
 
-                ui.add_space(10.0);
+                ui.add_space(14.0);
 
                 self.card(
                     ui,
@@ -1251,7 +1251,7 @@ impl eframe::App for BionicApp {
                     BLUE,
                 );
 
-                ui.add_space(10.0);
+                ui.add_space(14.0);
 
                 self.card(
                     ui,
@@ -1746,7 +1746,7 @@ impl eframe::App for BionicApp {
 
                     ui.label(
                         "BionicTaskManager\n\n\
-                         Application design and integration: benjin30007\n\n\
+                         Application design and integration: Project developer\n\n\
                          Built with:\n\
                          • Rust — application core\n\
                          • egui — desktop interface and graphs\n\

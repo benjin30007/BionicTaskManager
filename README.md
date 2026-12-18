@@ -1,7 +1,7 @@
 > [!NOTE]
 > **Open Source Software:** This project is completely open source under the MIT License. You are free to inspect, modify, fork, and distribute the source code as you wish.
 
-# Bionic AI Performance Viewer
+# BionicTaskManager
 
 A native, Windows Task Manager-style performance dashboard built with **PyQt6** and **pyqtgraph** for monitoring local and hosted **LM Studio Bionic** inference alongside real-time system hardware metrics.
 

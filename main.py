@@ -622,7 +622,7 @@ class CreditsDialog(QDialog):
         layout.addWidget(title)
         layout.addWidget(QLabel(
             "BionicTaskManager\n\n"
-            "Application design and integration: Project developer\n\n"
+            "Application design and integration: benjin30007\n\n"
             "Built with:\n"
             "• Python\n• PyQt6 — desktop interface\n• pyqtgraph — live performance graphs\n"
             "• psutil — CPU and memory statistics\n"
@@ -716,106 +716,9 @@ def extract_tool_calls(data, raw_content):
 # LM STUDIO BACKGROUND WORKER
 # ============================================================
 
-def _lookup_value(data, aliases, default=None):
-    """Find a value by normalized key, including nested LM Studio stats."""
-    wanted = {normalize_key(name) for name in aliases}
-
-    if isinstance(data, dict):
-        for key, value in data.items():
-            if normalize_key(key) in wanted and value is not None:
-                return value
-        for value in data.values():
-            found = _lookup_value(value, aliases, default=None)
-            if found is not None:
-                return found
-    elif isinstance(data, list):
-        for value in data:
-            found = _lookup_value(value, aliases, default=None)
-            if found is not None:
-                return found
-    return default
-
-
-def _as_float(value, default=0.0):
-    if isinstance(value, (int, float)):
-        return float(value)
-    parsed = numeric_value(value)
-    return parsed if parsed is not None else default
-
-
-def parse_lms_log_event(envelope):
-    """Parse the DiagnosticsLogEvent shape emitted by `lms log stream --json`.
-
-    Current LM Studio CLI wraps the actual model event in `data`, e.g.
-    {"timestamp": ..., "data": {"type": "llm.prediction.output", ...}}.
-    Older/alternate builds may emit the event fields at the top level, so
-    both shapes are accepted.
-    """
-    if not isinstance(envelope, dict):
-        return None
-
-    payload = envelope.get("data", envelope)
-    if not isinstance(payload, dict):
-        return None
-
-    event_type = str(payload.get("type", "")).lower()
-    # The output filter should only send output events, but verify the type
-    # where the CLI includes it so input/server events aren't counted.
-    if event_type and event_type not in {
-        "llm.prediction.output", "llm.prediction.complete", "prediction.output"
-    }:
-        return None
-
-    raw_output = payload.get("output", payload.get("content", payload.get("text", "")))
-    if isinstance(raw_output, dict):
-        raw_output = raw_output.get("content", raw_output.get("text", ""))
-    if isinstance(raw_output, list):
-        raw_output = "".join(str(part) for part in raw_output)
-    raw_text = str(raw_output or "").strip()
-
-    stats = payload.get("stats")
-    if not isinstance(stats, (dict, list)):
-        stats = envelope.get("stats", {})
-    if not isinstance(stats, (dict, list)):
-        stats = {}
-
-    # LM Studio's stats are included in the nested event data. Accept common
-    # naming variants to avoid silently dropping values across CLI versions.
-    tps = _as_float(_lookup_value(stats, [
-        "tokensPerSecond", "tokens_per_second", "tokPerSec", "generationSpeed"
-    ]))
-    ttft = _as_float(_lookup_value(stats, [
-        "timeToFirstTokenSec", "time_to_first_token_sec", "ttft", "timeToFirstToken"
-    ]))
-    token_count = _as_float(_lookup_value(stats, [
-        "predictedTokensCount", "predicted_tokens_count", "outputTokens", "completionTokens"
-    ]))
-
-    model = payload.get("modelIdentifier") or payload.get("model") or "Active Model"
-    model = str(model)
-
-    tools = extract_tool_calls(payload, raw_text)
-    if tools:
-        response = "\n".join(f"AI used tool: {tool}" for tool in tools)
-    else:
-        response = raw_text or "(LM Studio reported an output event without response text)"
-
-    # An output event is useful even if this CLI version doesn't provide stats.
-    if not raw_text and not tools and not stats:
-        return None
-
-    return {
-        "model": model,
-        "tps": tps,
-        "ttft": ttft,
-        "tokens": int(token_count),
-        "response": response,
-        "is_tool": bool(tools),
-    }
-
-
 class LMSLogWorker(QThread):
-    """Background listener for LM Studio's newline-delimited JSON diagnostics."""
+
+    """Background listener for LM Studio Bionic JSON log stream."""
 
     new_event = pyqtSignal(dict)
     status_update = pyqtSignal(str)
@@ -834,97 +737,182 @@ class LMSLogWorker(QThread):
                 pass
 
     def run(self):
+
+        # Check CLI installation.
         if not HAS_LMS_CLI:
-            self.status_update.emit("LM Studio CLI not installed or not in PATH")
+
+            self.status_update.emit(
+                "LM Studio CLI not installed or not in PATH"
+            )
+
             return
 
         cmd = [
-            LMS_PATH, "log", "stream",
-            "--source", "model",
-            "--filter", "output",
-            "--stats", "--json",
+            LMS_PATH,
+            "log",
+            "stream",
+            "--source",
+            "model",
+            "--filter",
+            "output",
+            "--stats",
+            "--json"
         ]
 
         startupinfo = None
         creationflags = 0
+
         if sys.platform == "win32":
+
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+
             creationflags = subprocess.CREATE_NO_WINDOW
 
         try:
+
             process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 text=True,
-                encoding="utf-8",
-                errors="replace",
                 bufsize=1,
                 startupinfo=startupinfo,
-                creationflags=creationflags,
+                creationflags=creationflags
             )
+
             self._process = process
-            stderr_lines = deque(maxlen=30)
-
-            # Drain stderr separately so the child process cannot block if it
-            # writes diagnostics there. Keep a short tail for useful errors.
-            import threading
-            def drain_stderr():
-                try:
-                    for err_line in process.stderr:
-                        if err_line.strip():
-                            stderr_lines.append(err_line.strip())
-                except Exception:
-                    pass
-
-            stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
-            stderr_thread.start()
-            self.status_update.emit("Listener started — waiting for LM Studio model output")
+            self.status_update.emit(
+                "Connected to LM Studio Bionic"
+            )
 
             for line in process.stdout:
+
                 if self._stop_requested:
                     break
+
                 line = line.strip()
+
                 if not line:
                     continue
 
                 try:
-                    envelope = json.loads(line)
-                except json.JSONDecodeError:
-                    # Some CLI builds may print a non-JSON startup line.
-                    continue
 
-                event = parse_lms_log_event(envelope)
-                if event is not None:
-                    self.new_event.emit(event)
-                    self.status_update.emit("Receiving LM Studio model output")
+                    data = json.loads(line)
+
+                    if not isinstance(data, dict):
+                        continue
+
+                    stats = data.get("stats", data)
+
+                    if not isinstance(stats, dict):
+                        stats = {}
+
+                    if isinstance(data.get("output"), dict):
+
+                        raw_text = data["output"].get(
+                            "content", ""
+                        )
+
+                    else:
+
+                        raw_text = (
+                            data.get("content")
+                            or data.get("text")
+                            or str(data.get("output", ""))
+                        )
+
+                    tools = extract_tool_calls(
+                        data,
+                        raw_text
+                    )
+
+                    if tools:
+
+                        display_response = "\n".join(
+                            f"AI used tool: {tool}"
+                            for tool in tools
+                        )
+
+                    else:
+
+                        display_response = (
+                            raw_text.strip()
+                            if raw_text
+                            else "(No text output)"
+                        )
+
+                    if (
+                        "tokensPerSecond" in stats
+                        or raw_text
+                        or tools
+                    ):
+
+                        self.new_event.emit({
+
+                            "model": data.get(
+                                "modelIdentifier",
+                                stats.get(
+                                    "model",
+                                    "Active Model"
+                                )
+                            ),
+
+                            "tps": float(
+                                stats.get(
+                                    "tokensPerSecond",
+                                    0.0
+                                ) or 0.0
+                            ),
+
+                            "ttft": float(
+                                stats.get(
+                                    "timeToFirstTokenSec",
+                                    0.0
+                                ) or 0.0
+                            ),
+
+                            "tokens": int(
+                                stats.get(
+                                    "predictedTokensCount",
+                                    0
+                                ) or 0
+                            ),
+
+                            "response": display_response,
+                            "is_tool": bool(tools)
+
+                        })
+
+                except (
+                    json.JSONDecodeError,
+                    ValueError,
+                    TypeError
+                ):
+                    pass
 
             if self._stop_requested and process.poll() is None:
                 process.terminate()
-
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=2)
-
-            stderr_thread.join(timeout=0.5)
+            process.wait(timeout=3)
             self._process = None
 
-            if not self._stop_requested:
-                if process.returncode == 0:
-                    self.status_update.emit("LM Studio log stream ended")
-                else:
-                    detail = " | ".join(stderr_lines) or f"lms exited with code {process.returncode}"
-                    self.status_update.emit(f"LM Studio stream error: {detail[-300:]}")
+            if process.returncode != 0 and not self._stop_requested:
+
+                self.status_update.emit(
+                    "LM Studio log stream stopped"
+                )
 
         except FileNotFoundError:
-            self.status_update.emit("LM Studio CLI executable not found")
-        except Exception as exc:
-            self.status_update.emit(f"LM Studio stream error: {exc}")
-        finally:
-            self._process = None
+
+            self.status_update.emit(
+                "LM Studio CLI executable not found"
+            )
+
+        except Exception as e:
+
+            self.status_update.emit(
+                f"Stream error: {e}"
+            )
 
 
 # ============================================================
@@ -1118,7 +1106,7 @@ class PerformancePage(QWidget):
             self.response_box.setFixedHeight(110)
 
             self.response_box.setPlaceholderText(
-                "Waiting for a completed LM Studio model output..."
+                "Waiting for LM Studio Bionic output..."
             )
 
             self.response_box.setStyleSheet("""
@@ -1398,7 +1386,7 @@ class BionicTaskManager(QMainWindow):
         )
 
         self.ai_page = PerformancePage(
-            "AI Model (LM Studio)",
+            "AI Model (LM Studio Bionic)",
             "Waiting for model...",
             "Tokens / Sec",
             self.colors["ai"],
@@ -2009,7 +1997,7 @@ class BionicTaskManager(QMainWindow):
         self.ai_page.stat_labels[
             "Stream Status"
         ].setText(
-            "Output received"
+            "Active"
         )
 
         if event["is_tool"]:
